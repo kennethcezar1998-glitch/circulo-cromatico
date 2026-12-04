@@ -194,6 +194,7 @@ function renderDiag() {
   const bar = $('diagBar');
   if (!bar || !diag.visible) return;
   let text = `desenhos ${diag.draws} · imagens ${diag.images} · envios ${diag.pushes} · leituras ${diag.reads} · externas ${diag.external} · redimens. ${diag.resizes}`;
+  if (drawMode === 'E') text += imageBlobBroken ? ' · via PNG' : ' · via ImageBlob';
   if (imageModeFailed) text += ' · a imagem falhou, voltei ao canvas';
   if ($('diagText').textContent !== text) $('diagText').textContent = text;
   const sync = diag.syncOn ? 'PS: ligado (clique p/ desligar)' : 'PS: DESLIGADO (clique p/ ligar)';
@@ -680,7 +681,7 @@ function toBase64(bytes) {
 let imgLoading = false;
 let imgPendingSrc = null;
 function presentImage(src) {
-  if (imgLoading) { imgPendingSrc = src; return; }
+  if (imgLoading) { releaseSrc(imgPendingSrc); imgPendingSrc = src; return; }
   imgLoading = true;
   const back = wheelImgs[1 - imgFront];
   let done = false;
@@ -690,10 +691,19 @@ function presentImage(src) {
     clearTimeout(timer);
     back.onload = null; back.onerror = null;
     imgLoading = false;
+    if (!ok && src.startsWith('blob:')) {
+      // A <img> não aceitou o ImageBlob: passa a usar PNG e redesenha
+      console.warn('A imagem do ImageBlob não carregou; usando PNG.');
+      imageBlobBroken = true;
+      releaseSrc(src); releaseSrc(imgPendingSrc); imgPendingSrc = null;
+      drawWheelImage();
+      return;
+    }
     if (!ok) { imageFailed(); return; }
     diagCount('images');
     back.style.opacity = '1';
     wheelImgs[imgFront].style.opacity = '0';
+    releaseSrc(wheelImgs[imgFront].src);
     imgFront = 1 - imgFront;
     if (imgPendingSrc) { const next = imgPendingSrc; imgPendingSrc = null; presentImage(next); }
   };
@@ -707,7 +717,7 @@ function presentImage(src) {
 // Se a imagem não puder ser mostrada, volta ao canvas (modo B) sem salvar
 function imageFailed() {
   console.warn('Imagem do círculo não carregou; voltando ao canvas.');
-  imgPendingSrc = null;
+  releaseSrc(imgPendingSrc); imgPendingSrc = null;
   imageModeFailed = true;
   drawMode = 'B';
   applySurface();
@@ -739,7 +749,35 @@ function drawWheelImage() {
   const cur = triPoint(verts, state.val, state.sat);
   rasterDisc(pixBuf, W, cur.x, cur.y, 6 * L.k, 2.5 * L.k, hsv2rgb(getRenderHue(state.hue), state.sat, state.val));
 
-  presentImage('data:image/png;base64,' + toBase64(encodePng(pixBuf, W, W)));
+  presentImage(blobUrl(pixBuf, W) || 'data:image/png;base64,' + toBase64(encodePng(pixBuf, W, W)));
+}
+
+/*
+ * No Photoshop (UXP 7+) o ImageBlob aceita os pixels RGB crus e vira src da
+ * <img> sem PNG nem base64. Fora dele (navegador) ou se falhar, devolve null
+ * e o PNG feito à mão é usado.
+ * https://developer.adobe.com/photoshop/uxp/2022/uxp-api/reference-js/global-members/image-blob/image-blob
+ */
+let imageBlobBroken = typeof ImageBlob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL;
+function blobUrl(rgb, W) {
+  if (imageBlobBroken) return null;
+  try {
+    // slice(): o pixBuf é reaproveitado no próximo quadro
+    const blob = new ImageBlob(rgb.slice().buffer, {
+      type: 'image/uncompressed', width: W, height: W,
+      colorSpace: 'RGB', pixelFormat: 'RGB', components: 3, componentSize: 8, hasAlpha: false
+    });
+    return URL.createObjectURL(blob);
+  } catch (err) {
+    console.warn('ImageBlob indisponível; usando PNG.', err);
+    imageBlobBroken = true;
+    return null;
+  }
+}
+
+// Libera a URL de um quadro que não está mais na tela
+function releaseSrc(src) {
+  if (src && src.startsWith('blob:')) URL.revokeObjectURL(src);
 }
 
 /*

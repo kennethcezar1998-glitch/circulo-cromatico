@@ -787,7 +787,7 @@ function handleSliderChange(e) {
     let bw = Number(document.getElementById('sl_bw').value);
     state.sat = 0; state.val = 1 - (bw/100);
   }
-  updateAll();
+  scheduleUpdate();
 }
 
 /** ── CANVAS SETUP ── */
@@ -833,22 +833,34 @@ function getHarmonyAngles(baseHue, rule) {
   }
 }
 
+// O anel só muda com o tamanho e com RYB/RGB: é desenhado uma vez num canvas
+// fora da tela e copiado a cada quadro (antes eram 360 arcos por movimento do mouse)
+let ringCanvas = null, ringKey = '';
+function drawRing(layout) {
+  const key = layout.W + state.colorMode;
+  if (ringKey !== key) {
+    ringKey = key;
+    ringCanvas = document.createElement('canvas');
+    ringCanvas.width = layout.W; ringCanvas.height = layout.H;
+    const rctx = ringCanvas.getContext('2d');
+    for (let i = 0; i < 360; i += 1) {
+      let radStart = (i - 90) * Math.PI / 180;
+      let radEnd = (i + 1.5 - 90) * Math.PI / 180;
+      let rgb = hsv2rgb(getRenderHue(i), 1, 1);
+      rctx.beginPath();
+      rctx.arc(layout.CX, layout.CY, layout.R_OUTER, radStart, radEnd);
+      rctx.arc(layout.CX, layout.CY, layout.R_INNER, radEnd, radStart, true);
+      rctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+      rctx.fill();
+    }
+  }
+  ctx.drawImage(ringCanvas, 0, 0);
+}
+
 function drawWheel() {
   let layout = getLayout();
   ctx.clearRect(0, 0, layout.W, layout.H);
-
-  for (let i = 0; i < 360; i += 1) {
-    let radStart = (i - 90) * Math.PI / 180;
-    let radEnd = (i + 1.5 - 90) * Math.PI / 180;
-    let renderHue = getRenderHue(i);
-    let rgb = hsv2rgb(renderHue, 1, 1);
-    
-    ctx.beginPath();
-    ctx.arc(layout.CX, layout.CY, layout.R_OUTER, radStart, radEnd);
-    ctx.arc(layout.CX, layout.CY, layout.R_INNER, radEnd, radStart, true);
-    ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
-    ctx.fill();
-  }
+  drawRing(layout);
 
   let verts = getTriangleVerts(state.hue);
   let baseColor = hsv2rgb(getRenderHue(state.hue), 1, 1);
@@ -1144,6 +1156,14 @@ function updateUIButtons() {
   }
 }
 
+// Junta os eventos de mouse/slider de um quadro num único updateAll
+let updateQueued = false;
+function scheduleUpdate() {
+  if (updateQueued) return;
+  updateQueued = true;
+  requestAnimationFrame(() => { updateQueued = false; updateAll(); });
+}
+
 function updateAll() {
   drawWheel();
   updateUIButtons();
@@ -1220,7 +1240,7 @@ function handleInput(e) {
     if(!state.lumaLock) state.val = val; 
     state.sat = sat; 
   }
-  if (state.isDraggingRing || state.isDraggingTri) updateAll();
+  if (state.isDraggingRing || state.isDraggingTri) scheduleUpdate();
 }
 
 canvas.addEventListener('mousedown', (e) => {
